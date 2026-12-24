@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Open emacs:// URLs in GNU Emacs (Client) via configurable Elisp dispatch.
+
+URL format:
+    emacs://<action>[/<part1>/<part2>/...][?k=v&...][#<fragment>]
+
+The first segment (<action>) is passed to an Emacs-side dispatcher along with
+the remaining decoded path segments and query alist.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from urllib.parse import parse_qsl, unquote, urlparse
+
+ACTION_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+ELISP_SYMBOL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
+CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+@dataclass(frozen=True)
+class EmacsUrlTarget:
+    action: str
+    parts: tuple[str, ...]
+    query: tuple[tuple[str, str], ...]
+
+
+def parse_emacs_url(raw_url: str) -> EmacsUrlTarget:
+    if not raw_url or CONTROL_CHAR_RE.search(raw_url):
+        raise ValueError("Emacs URL must be non-empty and contain no control characters")
+
+    parsed = urlparse(raw_url)
+    if parsed.scheme != "emacs":
+        raise ValueError(f"Unsupported URL scheme: {parsed.scheme!r}")
+    if parsed.username is not None or parsed.password is not None or parsed.port is not None:
+        raise ValueError("Credentials and ports are not allowed in the URL authority")
+
+    action = (parsed.hostname or "").lower()
+    if not ACTION_RE.match(action):
+        raise ValueError(f"Invalid emacs:// action: {action!r}")
+
+    parts: list[str] = []
+    raw_path = parsed.path
+    if raw_path and raw_path != "/":
+        if not raw_path.startswith("/"):
+            raise ValueError(f"Invalid path in emacs:// URL: {raw_path!r}")
+        for raw_segment in raw_path[1:].split("/"):
+            if not raw_segment:
+                raise ValueError(f"Empty path segment in emacs:// URL: {raw_path!r}")
+            segment = unquote(raw_segment)
+            if (
+                not segment
+                or segment in {".", ".."}
+                or "/" in segment
+                or CONTROL_CHAR_RE.search(segment)
+            ):
+                raise ValueError(f"Invalid path segment: {segment!r}")
+            parts.append(segment)
+
+    query: list[tuple[str, str]] = []
+    if parsed.query:
+        for key, value in parse_qsl(parsed.query, keep_blank_values=False):
+            if (
+                not key
+                or CONTROL_CHAR_RE.search(key)
+                or CONTROL_CHAR_RE.search(value)
+            ):
+                raise ValueError(f"Invalid query parameter: {key!r}")
+            query.append((key, value))
+
+    if parsed.fragment:
+        fragment = unquote(parsed.fragment)
+        if CONTROL_CHAR_RE.search(fragment):
+            raise ValueError(f"Invalid URL fragment: {fragment!r}")
+        if not any(key == "anchor" for key, _ in query):
+            query.append(("anchor", fragment))
+
+    return EmacsUrlTarget(
+        action=action,
+        parts=tuple(parts),
+        query=tuple(query),
+    )
+
+
+def escape_elisp_string(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _format_parts_elisp(parts: tuple[str, ...]) -> str:
+    if not parts:
+        return "nil"
+    return "'(" + " ".join(escape_elisp_string(part) for part in parts) + ")"
+
+
+def _format_query_elisp(query: tuple[tuple[str, str], ...]) -> str:
+    if not query:
+        return "nil"
+    pairs = " ".join(
+        f"({escape_elisp_string(key)} . {escape_elisp_string(value)})"
+        for key, value in query
+    )
+    return f"'({pairs})"
+
+
+def build_elisp(target: EmacsUrlTarget, *, dispatch_fn: str | None = None) -> str:
+    action_lit = escape_elisp_string(target.action)
+    parts_lit = _format_parts_elisp(target.parts)
+    query_lit = _format_query_elisp(target.query)
+
+    if dispatch_fn is not None:
+        if not ELISP_SYMBOL_RE.match(dispatch_fn):
+            raise ValueError(f"Invalid dispatch function name: {dispatch_fn!r}")
+        return (
+            f"(if (fboundp '{dispatch_fn}) "
+            f"({dispatch_fn} {action_lit} {parts_lit} {query_lit}) "
+            f'(user-error "emacs-url-handler: `{dispatch_fn}\' is not defined in Emacs"))'
+        )
+
+    return (
+        "(cond "
+        f"((fboundp 'emacs-url-dispatch) (emacs-url-dispatch {action_lit} {parts_lit} {query_lit})) "
+        f"((fboundp 'my-emacs-url-dispatch) (my-emacs-url-dispatch {action_lit} {parts_lit} {query_lit})) "
+        '(t (user-error "emacs-url-handler: define `my-emacs-url-dispatch\' or `emacs-url-dispatch\' in Emacs")))'
+    )
+
+
+def find_emacsclient() -> str:
+    override = os.environ.get("EMACS_OPEN_EMACSCLIENT")
+    if override:
+        return override
+    for candidate in (
+        shutil.which("emacsclient"),
+        "/opt/homebrew/bin/emacsclient",
+        "/usr/local/bin/emacsclient",
+        "/usr/bin/emacsclient",
+    ):
+        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    raise FileNotFoundError("Could not find emacsclient on PATH or standard locations")
+
+
+def build_emacsclient_command(
+    target: EmacsUrlTarget,
+    emacsclient: str,
+    *,
+    dispatch_fn: str | None = None,
+) -> list[str]:
+    return [
+        emacsclient,
+        "--alternate-editor=",
+        "--reuse-frame",
+        "-n",
+        "--eval",
+        build_elisp(target, dispatch_fn=dispatch_fn),
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Open an emacs:// URL in Emacs (Client).")
+    parser.add_argument("url", help="emacs:// URL to open")
+    parser.add_argument(
+        "--print-elisp",
+        action="store_true",
+        help="Print the generated Emacs Lisp dispatch form and exit",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the emacsclient command without executing it",
+    )
+    args = parser.parse_args(argv)
+
+    dispatch_fn = os.environ.get("EMACS_OPEN_DISPATCH_FN") or None
+
+    try:
+        target = parse_emacs_url(args.url)
+        elisp = build_elisp(target, dispatch_fn=dispatch_fn)
+    except ValueError as exc:
+        print(f"emacs-open: {exc}", file=sys.stderr)
+        return 2
+
+    if args.print_elisp:
+        print(elisp)
+        return 0
+
+    try:
+        emacsclient = find_emacsclient()
+    except FileNotFoundError as exc:
+        print(f"emacs-open: {exc}", file=sys.stderr)
+        return 127
+
+    cmd = build_emacsclient_command(target, emacsclient, dispatch_fn=dispatch_fn)
+    if args.dry_run:
+        print(" ".join(cmd))
+        return 0
+
+    result = subprocess.run(cmd, check=False)
+    return result.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

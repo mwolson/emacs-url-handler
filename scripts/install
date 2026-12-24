@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Register the emacs:// URL scheme handler on Linux (XDG desktop entry +
+# xdg-mime) or macOS (Launch Services .app bundle). Idempotent.
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+HANDLER_BIN="$REPO_DIR/bin/emacs-open"
+LOCAL_BIN="$HOME/.local/bin"
+LINK_PATH="$LOCAL_BIN/emacs-open"
+
+if [[ ! -x "$HANDLER_BIN" ]]; then
+    echo "emacs-url-handler: missing executable $HANDLER_BIN" >&2
+    exit 1
+fi
+
+mkdir -p "$LOCAL_BIN"
+if [[ ! -L "$LINK_PATH" || "$(readlink "$LINK_PATH")" != "$HANDLER_BIN" ]]; then
+    ln -sfn "$HANDLER_BIN" "$LINK_PATH"
+    echo "linked: $LINK_PATH -> $HANDLER_BIN"
+fi
+
+install_linux() {
+    local app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    local desktop_file="$app_dir/emacs-handler.desktop"
+    local desired
+    desired="[Desktop Entry]
+Name=Emacs URL Handler
+Comment=Open emacs:// URLs in Emacs (Client)
+Exec=${LINK_PATH} %u
+Icon=emacs
+Type=Application
+Terminal=false
+MimeType=x-scheme-handler/emacs;
+NoDisplay=true"
+
+    mkdir -p "$app_dir"
+    if [[ ! -f "$desktop_file" ]] || [[ "$(cat "$desktop_file")" != "$desired" ]]; then
+        printf '%s\n' "$desired" > "$desktop_file"
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database "$app_dir" 2>/dev/null || true
+        fi
+        echo "installed: $desktop_file"
+    fi
+
+    if command -v xdg-mime >/dev/null 2>&1; then
+        local mimeapps="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
+        if ! grep -qx 'x-scheme-handler/emacs=emacs-handler.desktop;\?' "$mimeapps" 2>/dev/null; then
+            xdg-mime default emacs-handler.desktop x-scheme-handler/emacs
+            echo "set emacs:// handler: emacs-handler.desktop"
+        fi
+    fi
+}
+
+install_macos() {
+    local app_dir="$HOME/Applications"
+    local app_path="$app_dir/Emacs URL Handler.app"
+    local stamp_file="$app_path/Contents/Resources/emacs-open.stamp"
+    local desired_stamp="v1:${LINK_PATH}"
+    local lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+    if [[ -d "$app_path" && -f "$stamp_file" ]] && [[ "$(cat "$stamp_file")" == "$desired_stamp" ]]; then
+        return 0
+    fi
+
+    mkdir -p "$app_dir"
+    local tmp_script
+    tmp_script="$(mktemp "${TMPDIR:-/tmp}/emacs-handler.XXXXXX.applescript")"
+    trap 'rm -f "$tmp_script"' RETURN
+
+    cat > "$tmp_script" <<EOF
+on open location this_URL
+    do shell script (quoted form of "${LINK_PATH}") & " " & (quoted form of this_URL) & " >/dev/null 2>&1 &"
+end open location
+EOF
+
+    if [[ -d "$app_path" ]]; then
+        rm -rf "$app_path"
+    fi
+    osacompile -o "$app_path" "$tmp_script"
+
+    local plist="$app_path/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Delete :CFBundleIdentifier" "$plist" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string org.mwolson.emacs-url-handler" "$plist"
+    /usr/libexec/PlistBuddy -c "Delete :LSUIElement" "$plist" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$plist"
+    /usr/libexec/PlistBuddy -c "Delete :CFBundleURLTypes" "$plist" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$plist"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0 dict" "$plist"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLName string Emacs URL" "$plist"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$plist"
+    /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string emacs" "$plist"
+
+    printf '%s\n' "$desired_stamp" > "$stamp_file"
+
+    if [[ -x "$lsregister" ]]; then
+        "$lsregister" -f "$app_path"
+    fi
+    echo "installed: $app_path"
+}
+
+case "$(uname -s)" in
+    Linux)
+        install_linux
+        ;;
+    Darwin)
+        install_macos
+        ;;
+    *)
+        echo "emacs-url-handler: unsupported OS $(uname -s)" >&2
+        exit 1
+        ;;
+esac
