@@ -26,28 +26,29 @@ emacs://pr-review/github.com/pingdotgg/t3code/1234?anchor=discussion_r99
 
 ## Emacs configuration
 
-`emacs-open` evaluates `(emacs-url-dispatch ACTION PARTS QUERY)` if bound,
-falling back to `(my-emacs-url-dispatch ACTION PARTS QUERY)` (or a custom
-symbol named by `EMACS_OPEN_DISPATCH_FN`).
+Install the bundled `emacs-url.el` package via `use-package :vc` (Emacs 29+):
 
 ```elisp
-(defcustom my-emacs-url-handlers
-  '(("pr-review" . my-emacs-url-pr-review))
-  "Alist mapping `emacs://<action>/...' action names to handler functions."
-  :type '(alist :key-type string :value-type function)
-  :group 'convenience)
-
-(defun my-emacs-url-dispatch (action parts &optional query)
-  "Dispatch an `emacs://ACTION/PARTS...' URL via `my-emacs-url-handlers'."
-  (select-frame-set-input-focus (selected-frame))
-  (if-let* ((handler (cdr (assoc action my-emacs-url-handlers))))
-      (funcall handler parts query)
-    (user-error "No handler registered in `my-emacs-url-handlers' for %S" action)))
+(use-package emacs-url
+  :vc (:url "https://github.com/mwolson/emacs-url-handler"
+       :main-file "emacs-url.el")
+  :defer t)
 ```
+
+`emacs-url-dispatch` is autoloaded, so `:defer t` adds no startup overhead.
+Customize `emacs-url-handlers` to register additional `emacs://<action>/...`
+handlers (by default `"pr-review"` maps to `emacs-url-pr-review`).
+
+`emacs-open` evaluates `(emacs-url-dispatch ACTION PARTS QUERY)` (or a custom
+symbol named by `EMACS_OPEN_DISPATCH_FN`).
 
 ## Install
 
 Requires Python 3.10+ and `emacsclient`.
+
+If you installed the package with `use-package :vc`, you can register the OS
+scheme handler directly from Emacs with `M-x emacs-url-install-os-handler`, or
+install from a standalone checkout:
 
 ```bash
 git clone git@github.com:mwolson/emacs-url-handler.git ~/devel/projects/emacs-url-handler
@@ -66,6 +67,7 @@ What `scripts/install` sets up:
 
 ```bash
 python3 -m unittest discover -s test
+emacs -batch -L . -l test/test_emacs_url.el -f ert-run-tests-batch-and-exit
 ```
 
 Inspect the generated Elisp or command without invoking Emacs:

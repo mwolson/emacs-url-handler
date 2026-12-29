@@ -29,10 +29,7 @@ class EmacsOpenTests(unittest.TestCase):
             '(emacs-url-dispatch "pr-review" \'("github.com" "pingdotgg" "t3code" "1234") nil)',
             elisp,
         )
-        self.assertIn(
-            '(my-emacs-url-dispatch "pr-review" \'("github.com" "pingdotgg" "t3code" "1234") nil)',
-            elisp,
-        )
+        self.assertNotIn("my-emacs-url-dispatch", elisp)
 
     def test_parses_query_and_fragment_anchor(self) -> None:
         target = emacs_open.parse_emacs_url(

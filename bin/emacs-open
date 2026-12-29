@@ -124,10 +124,9 @@ def build_elisp(target: EmacsUrlTarget, *, dispatch_fn: str | None = None) -> st
         )
 
     return (
-        "(cond "
-        f"((fboundp 'emacs-url-dispatch) (emacs-url-dispatch {action_lit} {parts_lit} {query_lit})) "
-        f"((fboundp 'my-emacs-url-dispatch) (my-emacs-url-dispatch {action_lit} {parts_lit} {query_lit})) "
-        '(t (user-error "emacs-url-handler: define `my-emacs-url-dispatch\' or `emacs-url-dispatch\' in Emacs")))'
+        "(if (fboundp 'emacs-url-dispatch) "
+        f"(emacs-url-dispatch {action_lit} {parts_lit} {query_lit}) "
+        '(user-error "emacs-url-handler: install `emacs-url\' or define `emacs-url-dispatch\' in Emacs"))'
     )
 
 
