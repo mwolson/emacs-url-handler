@@ -32,15 +32,31 @@ Install the bundled `emacs-url.el` package via `use-package :vc` (Emacs 29+):
 (use-package emacs-url
   :vc (:url "https://github.com/mwolson/emacs-url-handler"
        :main-file "emacs-url.el")
-  :defer t)
+  :defer t
+  :custom
+  (emacs-url-handlers
+   '(("pr-review" . emacs-url-pr-review)
+     ("inbox" . my-open-inbox))))
 ```
 
 `emacs-url-dispatch` is autoloaded, so `:defer t` adds no startup overhead.
-Customize `emacs-url-handlers` to register additional `emacs://<action>/...`
-handlers (by default `"pr-review"` maps to `emacs-url-pr-review`).
-
 `emacs-open` evaluates `(emacs-url-dispatch ACTION PARTS QUERY)` (or a custom
 symbol named by `EMACS_OPEN_DISPATCH_FN`).
+
+### Emacs options (`M-x customize-group RET emacs-url RET`)
+
+- `emacs-url-handlers` (`defcustom`, default
+  `'(("pr-review" . emacs-url-pr-review))`): alist mapping `emacs://<action>/...`
+  action names to handler functions. Each handler is called with `(PARTS QUERY)`,
+  where `PARTS` is the list of decoded path segments after `<action>` and `QUERY`
+  is an alist of `(KEY . VALUE)` strings (with any `#fragment` mapped to
+  `"anchor"`).
+  - The built-in `emacs-url-pr-review` handler opens
+    `emacs://pr-review/<host>/<owner...>/<repo>/<number>[#anchor]` URLs in the
+    `pr-review` package (supporting both GitHub pull requests and GitLab merge
+    requests, including subgroup paths).
+
+You can also customize `emacs-url-handlers` with `setopt` in your `init.el`.
 
 ## Install
 
