@@ -103,6 +103,28 @@ xdg-open 'emacs://pr-review/github.com/pingdotgg/t3code/1234'
 open 'emacs://pr-review/github.com/pingdotgg/t3code/1234'
 ```
 
+## T3 Code integration
+
+Opening pull requests in Emacs (`pr-review`) from T3 Code requires teaching T3
+Code to build `emacs://pr-review/...` URLs and allow them through the Electron
+external-URL check (see
+[#200 open-pr-in-emacs](https://github.com/mwolson/t3code/pull/200)):
+
+1. Add `buildEmacsPrReviewUrl` and `useCanOpenPrInEmacs` in
+   `apps/web/src/components/pullRequest/emacsPrReviewUrl.ts`, rewriting GitHub
+   PR and GitLab MR URLs (including subgroup paths and `#anchor` fragments) into
+   `emacs://pr-review/<host>/<owner...>/<repo>/<number>[?anchor=<fragment>]`,
+   and wire an **Open in Emacs** action into the PR action and link context
+   menus when `emacsclient` is available on desktop.
+2. Add `isEmacsPrReviewUrl` to `parseSafeExternalUrl` in
+   `apps/desktop/src/electron/ElectronShell.ts` so Electron hands
+   `emacs://pr-review/...` links off to the OS handler.
+
+With that change in place, plus `emacs-url`, `pr-review`, and
+`emacs-url-handler` installed on each viewing machine, clicking **Open in
+Emacs** on a pull request opens it directly in `pr-review` inside your local
+Emacs Client frame.
+
 ## Configuration
 
 Environment variables read by `bin/emacs-open`:
