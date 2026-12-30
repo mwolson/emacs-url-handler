@@ -60,20 +60,46 @@ You can also customize `emacs-url-handlers` with `setopt` in your `init.el`.
 
 ## Install
 
-Requires Python 3.10+ and `emacsclient`.
+Requires `emacsclient` (no Python runtime needed).
 
-If you installed the package with `use-package :vc`, you can register the OS
-scheme handler directly from Emacs with `M-x emacs-url-install-os-handler`, or
-install from a standalone checkout:
+### Prebuilt binary via `mise` (recommended)
+
+Prebuilt release archives are published for Linux (`x86_64`, `x86_64-musl`,
+`aarch64`) and macOS (`aarch64`):
+
+```bash
+mise use -g github:mwolson/emacs-url-handler
+emacs-open --install-handler
+```
+
+Or in `mise.toml`:
+
+```toml
+"github:mwolson/emacs-url-handler" = { version = "latest", rename_exe = "emacs-open", os = ["linux", "macos/arm64"] }
+```
+
+### Build from source
+
+Requires Rust (`cargo`):
+
+```bash
+cargo install --git https://github.com/mwolson/emacs-url-handler
+emacs-open --install-handler
+```
+
+Or from a local checkout (or via `M-x emacs-url-install-os-handler` after
+installing `emacs-url.el` with `use-package :vc`):
 
 ```bash
 git clone git@github.com:mwolson/emacs-url-handler.git ~/devel/projects/emacs-url-handler
 ~/devel/projects/emacs-url-handler/scripts/install
 ```
 
-What `scripts/install` sets up:
+What `emacs-open --install-handler` sets up:
 
-- Symlinks `bin/emacs-open` to `~/.local/bin/emacs-open`.
+- Links `~/.local/bin/emacs-open` to the installed binary (preferring mise's
+  `latest` symlink when installed via mise so upgrades stay live with zero shim
+  overhead).
 - **Linux:** installs `~/.local/share/applications/emacs-handler.desktop` and
   registers it for `x-scheme-handler/emacs` via `xdg-mime`.
 - **macOS:** creates `~/Applications/Emacs URL Handler.app` with
@@ -82,8 +108,10 @@ What `scripts/install` sets up:
 ## Testing
 
 ```bash
-python3 -m unittest discover -s test
-emacs -batch -L . -l test/test_emacs_url.el -f ert-run-tests-batch-and-exit
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+emacs -Q --batch -L . -l test/test_emacs_url.el -f ert-run-tests-batch-and-exit
 ```
 
 Inspect the generated Elisp or command without invoking Emacs:
@@ -127,7 +155,7 @@ Emacs Client frame.
 
 ## Configuration
 
-Environment variables read by `bin/emacs-open`:
+Environment variables read by `emacs-open`:
 
 - `EMACS_OPEN_EMACSCLIENT`: explicit path to `emacsclient` (defaults to `PATH`,
   then `/opt/homebrew/bin/emacsclient`, `/usr/local/bin/emacsclient`,

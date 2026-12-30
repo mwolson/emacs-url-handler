@@ -96,25 +96,32 @@ segments, and optional QUERY is an alist of (KEY . VALUE) strings."
 
 ;;;###autoload
 (defun emacs-url-install-os-handler ()
-  "Register the OS-level `emacs://' URL scheme handler via `scripts/install'."
+  "Register the OS-level `emacs://' URL scheme handler.
+Prefers an installed `emacs-open' binary on `exec-path' (running
+`emacs-open --install-handler'), falling back to building from source
+via `scripts/install' in the installed package directory."
   (interactive)
-  (let* ((lib (or (locate-library "emacs-url")
-                  (user-error "Cannot locate `emacs-url' library directory")))
-         (script (expand-file-name "scripts/install" (file-name-directory lib))))
-    (unless (file-executable-p script)
-      (user-error "Installer script not found or not executable: %s" script))
-    (let* ((buf (get-buffer-create "*emacs-url-install*"))
-           (status (with-current-buffer buf
-                     (erase-buffer)
-                     (call-process script nil t t)))
-           (output (string-trim (with-current-buffer buf (buffer-string)))))
-      (if (zerop status)
-          (message "%s"
-                   (if (string-empty-p output)
-                       "emacs-url: OS handler already up to date"
-                     (format "emacs-url: %s" output)))
-        (display-buffer buf)
-        (user-error "emacs-url: installer exited with status %d" status)))))
+  (let* ((bin (executable-find "emacs-open"))
+         (cmd (if bin
+                  (list bin "--install-handler")
+                (let* ((lib (or (locate-library "emacs-url")
+                                (user-error "Cannot locate `emacs-url' library directory")))
+                       (script (expand-file-name "scripts/install" (file-name-directory lib))))
+                  (unless (file-executable-p script)
+                    (user-error "Neither `emacs-open' nor executable %s found" script))
+                  (list script))))
+         (buf (get-buffer-create "*emacs-url-install*"))
+         (status (with-current-buffer buf
+                   (erase-buffer)
+                   (apply #'call-process (car cmd) nil t t (cdr cmd))))
+         (output (string-trim (with-current-buffer buf (buffer-string)))))
+    (if (zerop status)
+        (message "%s"
+                 (if (string-empty-p output)
+                     "emacs-url: OS handler already up to date"
+                   (format "emacs-url: %s" output)))
+      (display-buffer buf)
+      (user-error "emacs-url: installer exited with status %d" status))))
 
 (provide 'emacs-url)
 

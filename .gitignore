@@ -1,5 +1,4 @@
-__pycache__/
-*.pyc
+/target
 *.elc
 *-autoloads.el
 *-pkg.el

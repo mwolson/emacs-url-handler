@@ -1,0 +1,29 @@
+[package]
+name = "emacs-url-handler"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "GPL-3.0-or-later"
+authors = ["Michael Olson <c@mwolson.org>"]
+description = "OS-level emacs:// URL scheme handler for GNU Emacs (Client)"
+repository = "https://github.com/mwolson/emacs-url-handler"
+readme = "README.md"
+keywords = ["emacs", "emacsclient", "url", "protocol-handler"]
+categories = ["command-line-utilities", "development-tools"]
+
+[[bin]]
+name = "emacs-open"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+percent-encoding = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+strip = true
